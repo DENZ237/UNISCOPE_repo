@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from contextlib import asynccontextmanager
 import os
 import logging
 from pathlib import Path
@@ -22,6 +23,21 @@ load_dotenv(ROOT_DIR / '.env')
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # This code runs when the server starts
+    try:
+        # Send a ping to confirm a successful connection
+        await db.command('ping')
+        print("✅ Successfully connected to MongoDB UNidb!")
+    except Exception as e:
+        print(f"❌ Could not connect to MongoDB: {e}")
+    yield
+    # Code here runs when the server stops
+
+# Update your FastAPI initialization to use this lifespan
+app = FastAPI(title="UNISCOPE Student Portal API", lifespan=lifespan)
 
 # JWT Configuration
 JWT_SECRET = os.environ.get('JWT_SECRET', 'uniscope-secret-key-2024')
@@ -636,8 +652,18 @@ async def root():
 
 @api_router.get("/health")
 async def health_check():
-    return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
-
+    try:
+        await db.command('ping')
+        db_status = "connected"
+    except Exception as e:
+        logger.error(f"Database health check failed: {e}")
+        db_status = "disconnected"
+    return {
+        "status": "healthy" if db_status == "connected" else "degraded", 
+        "database": db_status,
+        "database_name": os.environ.get('DB_NAME'),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
 # Include the router in the main app
 app.include_router(api_router)
 
